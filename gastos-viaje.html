@@ -1891,6 +1891,8 @@
       <div id="preview-ei-monto" class="money-conv-preview"></div>
       <label>Fecha</label>
       <input type="date" id="ei-fecha">
+      <label>Etiqueta</label>
+      <select id="ei-etiqueta"></select>
       <div class="modal-btns">
         <button class="btn-cancel" onclick="closeEditIngreso()">Cancelar</button>
         <button class="btn-cancel btn-modal-danger" onclick="deleteIngresoFromModal()">Borrar</button>
@@ -1963,7 +1965,8 @@
         <div class="ingresos-grid">
           <div class="ing-col-wide">
             <label class="field-label" for="ingreso-desc">Descripción</label>
-            <input type="text" id="ingreso-desc" class="ingreso-field" placeholder="Ej: trabajo extra...">
+            <input type="text" id="ingreso-desc" class="ingreso-field" placeholder="Ej: trabajo extra..."
+              oninput="onIngresoAutoTagInput()">
           </div>
           <div>
             <label class="field-label" for="ingreso-moneda">Moneda</label>
@@ -1983,10 +1986,32 @@
             <label class="field-label" for="ingreso-fecha">Fecha</label>
             <input type="date" id="ingreso-fecha" class="ingreso-field">
           </div>
-          <div class="ing-col-btn">
-            <span class="field-label" style="visibility:hidden;">Añadir</span>
+          <div>
+            <label class="field-label" for="ingreso-etiqueta">Etiqueta</label>
+            <select id="ingreso-etiqueta" class="ingreso-field" onchange="onIngresoEtiquetaManualChange()"></select>
+          </div>
+          <div class="ing-col-wide">
             <button type="button" class="btn-primary" style="width:100%;" onclick="addIngreso()">+ Sumar</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" id="card-ingresos-mes">
+      <div class="card-title">Ingresos por mes</div>
+      <div id="month-income-visible"></div>
+      <div id="month-income-accordion-wrap" hidden>
+        <div class="resumen-accordion__intro" style="margin-top:10px;">
+          <button type="button" class="resumen-accordion__trigger" id="month-income-accordion-btn" aria-expanded="false"
+            aria-controls="month-income-accordion-panel" onclick="window.toggleMesesAnterioresIngresos()">
+            <span class="resumen-accordion__title" id="month-income-accordion-title">Meses anteriores</span>
+            <span class="resumen-accordion__chev" aria-hidden="true">▶</span>
+          </button>
+          <p class="resumen-accordion__hint" id="month-income-accordion-hint">Tocá para ver otros meses</p>
+        </div>
+        <div class="resumen-accordion__panel" id="month-income-accordion-panel" role="region"
+          aria-labelledby="month-income-accordion-btn" hidden>
+          <div id="month-income-earlier" style="padding-top:4px;"></div>
         </div>
       </div>
     </div>
@@ -2252,10 +2277,46 @@
     const MAX_VISIBLE_MONTH_ROWS = 3;
     const MONTH_NAMES_FULL = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 
+    const INGRESO_TAGS = ['Compu', 'Garçon', 'Extras'];
+    const INGRESO_TAG_ICONS = {
+      'Compu': '💻',
+      'Garçon': '🥂',
+      'Extras': '✨'
+    };
+
+    function stripAccentsLower(str) {
+      return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    }
+
+    function inferIngresoEtiqueta(ing) {
+      const descNorm = stripAccentsLower(ing && ing.desc);
+      if (descNorm.includes('viva') || descNorm.includes('test')) return 'Compu';
+      if (descNorm.includes('garcon')) return 'Garçon';
+      if ((ing && ing.moneda) === 'ARS') return 'Compu';
+      return 'Extras';
+    }
+
+    function normalizeIngresoEtiqueta(tag, ing) {
+      if (tag) {
+        const clean = String(tag).trim();
+        if (INGRESO_TAGS.includes(clean)) return clean;
+        const norm = stripAccentsLower(clean);
+        if (norm === 'compu') return 'Compu';
+        if (norm === 'garcon') return 'Garçon';
+        if (norm === 'extras' || norm === 'extra') return 'Extras';
+      }
+      return inferIngresoEtiqueta(ing);
+    }
+
     function fillCategorySelects() {
       const optionsHtml = CATS.map(c => `<option value="${c}">${CAT_ICONS[c]} ${c}</option>`).join('');
       document.getElementById('f-cat').innerHTML = optionsHtml;
       document.getElementById('edit-cat').innerHTML = optionsHtml;
+      const tagOptionsHtml = INGRESO_TAGS.map(t => `<option value="${t}">${INGRESO_TAG_ICONS[t]} ${t}</option>`).join('');
+      const ingTagSel = document.getElementById('ingreso-etiqueta');
+      const eiTagSel = document.getElementById('ei-etiqueta');
+      if (ingTagSel) { ingTagSel.innerHTML = tagOptionsHtml; ingTagSel.value = 'Extras'; }
+      if (eiTagSel) eiTagSel.innerHTML = tagOptionsHtml;
     }
     fillCategorySelects();
 
@@ -2310,10 +2371,14 @@
       displayCurrency = data.displayCurrency || 'BRL';
       tcARS_BRL = data.tcARS_BRL || null;
       tcUSD_BRL = data.tcUSD_BRL || null;
-      ingresos = (data.ingresos || []).map(i => ({
-        ...i,
-        moneda: i.moneda || 'BRL'
-      }));
+      ingresos = (data.ingresos || []).map(i => {
+        const moneda = i.moneda || 'BRL';
+        return {
+          ...i,
+          moneda,
+          etiqueta: normalizeIngresoEtiqueta(i.etiqueta, { ...i, moneda })
+        };
+      });
       dayDates = data.dayDates || days.map(() => '');
       dayLabels = data.dayLabels || days.map((_, i) => `Día ${i + 1}`);
       ahorros = data.ahorros || 0;
@@ -2527,9 +2592,28 @@
 
     // ── Ingresos extra ────────────────────────────────────────────
     let editingIngresoId = null;
+    let ingresoEtiquetaManual = false;
+
+    function syncIngresoAutoTag() {
+      if (ingresoEtiquetaManual) return;
+      const tagSel = document.getElementById('ingreso-etiqueta');
+      if (!tagSel) return;
+      const desc = document.getElementById('ingreso-desc')?.value || '';
+      const moneda = document.getElementById('ingreso-moneda')?.value || 'BRL';
+      tagSel.value = inferIngresoEtiqueta({ desc, moneda });
+    }
+
+    window.onIngresoAutoTagInput = function () {
+      syncIngresoAutoTag();
+    };
+
+    window.onIngresoEtiquetaManualChange = function () {
+      ingresoEtiquetaManual = true;
+    };
 
     window.onIngresoMonedaChange = function () {
       updateMonedaClass(document.getElementById('ingreso-moneda'));
+      syncIngresoAutoTag();
       window.updateIngresoMontoPreview();
     };
 
@@ -2538,14 +2622,18 @@
       const monto = parseFloat(document.getElementById('ingreso-monto').value);
       const moneda = document.getElementById('ingreso-moneda') ? document.getElementById('ingreso-moneda').value : 'BRL';
       const fecha = document.getElementById('ingreso-fecha').value || '';
+      const tagSel = document.getElementById('ingreso-etiqueta');
+      const etiqueta = normalizeIngresoEtiqueta(tagSel ? tagSel.value : null, { desc, moneda });
       if (!monto || monto <= 0) { alert('Ingresá un monto válido'); return; }
       if (!desc) { alert('Agregá una descripción'); return; }
       if (moneda === 'ARS' && !tcARS_BRL) { alert('Ingresá primero el tipo de cambio para pesos'); return; }
       if (moneda === 'USD' && !tcUSD_BRL) { alert('Ingresá primero el tipo de cambio para dólares'); return; }
-      ingresos.push({ desc, monto, moneda, fecha, id: Date.now() });
+      ingresos.push({ desc, monto, moneda, fecha, etiqueta, id: Date.now() });
       document.getElementById('ingreso-desc').value = '';
       document.getElementById('ingreso-monto').value = '';
       document.getElementById('ingreso-fecha').value = '';
+      ingresoEtiquetaManual = false;
+      syncIngresoAutoTag();
       window.updateIngresoMontoPreview();
       renderInv(); save();
     };
@@ -2567,6 +2655,8 @@
         updateMonedaClass(monSel);
       }
       document.getElementById('ei-fecha').value = ing.fecha || '';
+      const eiTagSel = document.getElementById('ei-etiqueta');
+      if (eiTagSel) eiTagSel.value = normalizeIngresoEtiqueta(ing.etiqueta, ing);
       document.getElementById('editIngresoModal').classList.add('open');
       window.updateEiMontoPreview();
     };
@@ -2595,6 +2685,8 @@
         const monto = parseFloat(document.getElementById('ei-monto').value);
         const moneda = document.getElementById('ei-moneda') ? document.getElementById('ei-moneda').value : 'BRL';
         const fecha = document.getElementById('ei-fecha').value || '';
+        const eiTagSel = document.getElementById('ei-etiqueta');
+        const etiqueta = normalizeIngresoEtiqueta(eiTagSel ? eiTagSel.value : null, { desc, moneda });
         if (!monto || monto <= 0) { alert('Ingresá un monto válido'); return; }
         if (!desc) { alert('Agregá una descripción'); return; }
         if (moneda === 'ARS' && !tcARS_BRL) { alert('Ingresá primero el tipo de cambio para pesos'); return; }
@@ -2603,6 +2695,7 @@
         ing.monto = monto;
         ing.moneda = moneda;
         ing.fecha = fecha;
+        ing.etiqueta = etiqueta;
       }
       closeEditIngreso();
       renderInv(); renderIngresosModalList(); save();
@@ -2637,9 +2730,11 @@
       let mb = '';
       if (i.moneda === 'ARS') mb = `<span class="badge badge-moneda-ars">🇦🇷 ARS</span>`;
       else if (i.moneda === 'USD') mb = `<span class="badge badge-moneda-usd">🇺🇸 USD</span>`;
+      const tag = normalizeIngresoEtiqueta(i.etiqueta, i);
+      const tagB = `<span class="badge badge-cat">${INGRESO_TAG_ICONS[tag] || '✨'} ${escapeHtml(tag)}</span>`;
       return `<div class="ingreso-row">
     <div>
-      <span class="ingreso-desc">${escapeHtml(i.desc)}</span>${mb}
+      <span class="ingreso-desc">${escapeHtml(i.desc)}</span>${mb}${tagB}
       ${fechaStr ? `<span style="font-size:11px;color:var(--muted);margin-left:6px;">${fechaStr}</span>` : ''}
     </div>
     <div style="display:flex;align-items:center;gap:8px;">
@@ -2854,6 +2949,7 @@
       }
       refreshInvestmentAportePreviews();
       window.updateIngresoMontoPreview();
+      renderMonthlyIncomes();
     }
 
     function fmtDate(d) {
@@ -3163,6 +3259,89 @@
       }
     };
 
+    /** Totales de ingresos por mes (solo ingresos con fecha válida y monto > 0). Orden cronológico ascendente. */
+    function buildMonthlyIncomeRows(ingresosArr) {
+      const totals = new Map();
+      for (const ing of (ingresosArr || [])) {
+        if (!ing) continue;
+        const monto = parseFloat(ing.monto);
+        if (!monto || monto <= 0 || Number.isNaN(monto)) continue;
+        const monthKey = monthKeyFromDate(ing.fecha);
+        if (!monthKey) continue;
+        const montoBRL = toBRL(monto, ing.moneda || 'BRL');
+        totals.set(monthKey, (totals.get(monthKey) || 0) + montoBRL);
+      }
+      const keys = [...totals.keys()].sort((a, b) => a.localeCompare(b));
+      return keys.map(key => ({
+        key,
+        label: monthLabelFromKey(key, keys),
+        totalBRL: totals.get(key)
+      }));
+    }
+
+    function monthIncomeRowHtml(row) {
+      return `<div class="legend-item">
+    <span class="legend-label">${escapeHtml(row.label)}</span>
+    <span class="legend-val tabular" style="color:var(--success);">+ ${sym()} ${cv(row.totalBRL)}</span>
+  </div>`;
+    }
+
+    function renderMonthlyIncomes() {
+      const visibleEl = document.getElementById('month-income-visible');
+      const earlierEl = document.getElementById('month-income-earlier');
+      const accWrap = document.getElementById('month-income-accordion-wrap');
+      const accTitle = document.getElementById('month-income-accordion-title');
+      if (!visibleEl || !earlierEl || !accWrap) return;
+
+      const rows = buildMonthlyIncomeRows(ingresos);
+      if (rows.length === 0) {
+        visibleEl.innerHTML = `<div style="color:var(--muted);font-size:13px;">Aún no hay ingresos con fecha asignada</div>`;
+        earlierEl.innerHTML = '';
+        accWrap.hidden = true;
+        closeMesesAnterioresIngresosAccordion();
+        return;
+      }
+
+      const visibleRows = rows.length > MAX_VISIBLE_MONTH_ROWS ? rows.slice(-MAX_VISIBLE_MONTH_ROWS) : rows;
+      const earlierRows = rows.length > MAX_VISIBLE_MONTH_ROWS ? rows.slice(0, rows.length - MAX_VISIBLE_MONTH_ROWS) : [];
+
+      visibleEl.innerHTML = visibleRows.map(monthIncomeRowHtml).join('');
+
+      if (earlierRows.length > 0) {
+        accWrap.hidden = false;
+        earlierEl.innerHTML = earlierRows.map(monthIncomeRowHtml).join('');
+        if (accTitle) accTitle.textContent = `Meses anteriores (${earlierRows.length})`;
+      } else {
+        accWrap.hidden = true;
+        earlierEl.innerHTML = '';
+        closeMesesAnterioresIngresosAccordion();
+      }
+    }
+
+    function closeMesesAnterioresIngresosAccordion() {
+      const btn = document.getElementById('month-income-accordion-btn');
+      const panel = document.getElementById('month-income-accordion-panel');
+      const hint = document.getElementById('month-income-accordion-hint');
+      if (!btn || !panel) return;
+      btn.setAttribute('aria-expanded', 'false');
+      panel.hidden = true;
+      if (hint) hint.textContent = 'Tocá para ver otros meses';
+    }
+
+    window.toggleMesesAnterioresIngresos = function () {
+      const btn = document.getElementById('month-income-accordion-btn');
+      const panel = document.getElementById('month-income-accordion-panel');
+      const hint = document.getElementById('month-income-accordion-hint');
+      if (!btn || !panel) return;
+      const open = btn.getAttribute('aria-expanded') === 'true';
+      const next = !open;
+      btn.setAttribute('aria-expanded', String(next));
+      panel.hidden = !next;
+      if (hint) {
+        hint.textContent = next ? 'Tocá para ocultar otros meses' : 'Tocá para ver otros meses';
+      }
+    };
+
     function renderChart() {
       const all = days.flat();
       const totals = CATS.map(cat => all.filter(e => normalizeCat(e.cat) === cat).reduce((s, e) => s + toBRL(e.monto, e.moneda), 0));
@@ -3281,7 +3460,54 @@
 
       console.log('[selftest] monthly expenses OK');
     }
-    if (new URLSearchParams(location.search).has('selftest')) runMonthlyExpenseSelfTests();
+
+    function runMonthlyIncomeSelfTests() {
+      const prevARS = tcARS_BRL;
+      const prevUSD = tcUSD_BRL;
+      try {
+        tcARS_BRL = 1 / 200; // 200 ARS = 1 BRL
+        tcUSD_BRL = 5;       // 1 USD = 5 BRL
+
+        const rows = buildMonthlyIncomeRows([
+          { monto: 100, moneda: 'BRL', fecha: '2026-03-10' },
+          { monto: 2000, moneda: 'ARS', fecha: '2026-03-22' }, // 10 BRL
+          { monto: 20, moneda: 'USD', fecha: '2026-04-05' },   // 100 BRL
+          { monto: 50, moneda: 'BRL', fecha: '' },             // sin fecha -> omitido
+          { monto: 0, moneda: 'BRL', fecha: '2026-05-01' }     // monto 0 -> omitido
+        ]);
+        console.assert(rows.length === 2, 'monthly incomes: two months');
+        console.assert(rows[0].label === 'Marzo' && rows[1].label === 'Abril', 'monthly incomes: labels');
+        console.assert(Math.abs(rows[0].totalBRL - 110) < 0.001, 'monthly incomes: march total with ARS');
+        console.assert(Math.abs(rows[1].totalBRL - 100) < 0.001, 'monthly incomes: april total with USD');
+
+        const multiYear = buildMonthlyIncomeRows([
+          { monto: 10, moneda: 'BRL', fecha: '2025-12-15' },
+          { monto: 20, moneda: 'BRL', fecha: '2026-01-10' }
+        ]);
+        console.assert(multiYear[0].label.includes('2025') && multiYear[1].label.includes('2026'), 'monthly incomes: year suffix');
+
+        console.log('[selftest] monthly incomes OK');
+      } finally {
+        tcARS_BRL = prevARS;
+        tcUSD_BRL = prevUSD;
+      }
+    }
+
+    function runIngresoEtiquetaSelfTests() {
+      console.assert(normalizeIngresoEtiqueta(undefined, { desc: 'Pago Viva', moneda: 'BRL' }) === 'Compu', 'tag: viva -> Compu');
+      console.assert(normalizeIngresoEtiqueta(undefined, { desc: 'proyecto test', moneda: 'USD' }) === 'Compu', 'tag: test -> Compu');
+      console.assert(normalizeIngresoEtiqueta(undefined, { desc: 'Transferencia', moneda: 'ARS' }) === 'Compu', 'tag: ARS -> Compu');
+      console.assert(normalizeIngresoEtiqueta(undefined, { desc: 'Turno garçon', moneda: 'BRL' }) === 'Garçon', 'tag: garçon -> Garçon');
+      console.assert(normalizeIngresoEtiqueta(undefined, { desc: 'Propina Garcon', moneda: 'BRL' }) === 'Garçon', 'tag: garcon -> Garçon');
+      console.assert(normalizeIngresoEtiqueta(undefined, { desc: 'Venta', moneda: 'BRL' }) === 'Extras', 'tag: default -> Extras');
+      console.assert(normalizeIngresoEtiqueta('Extras', { desc: 'Viva', moneda: 'ARS' }) === 'Extras', 'tag: explicit preserved');
+      console.log('[selftest] ingreso etiquetas OK');
+    }
+    if (new URLSearchParams(location.search).has('selftest')) {
+      runMonthlyExpenseSelfTests();
+      runMonthlyIncomeSelfTests();
+      runIngresoEtiquetaSelfTests();
+    }
 
     window.toggleResumenViaje = function () {
       const btn = document.getElementById('resumen-accordion-btn');
