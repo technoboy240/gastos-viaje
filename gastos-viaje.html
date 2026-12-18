@@ -348,7 +348,12 @@
       display: grid;
       grid-template-columns: 1fr;
       gap: 10px;
-      align-items: end;
+      align-items: start;
+    }
+
+    .ingresos-grid .money-conv-preview:empty {
+      min-height: 0;
+      margin-top: 0;
     }
 
     @media (max-width: 559px) {
@@ -1236,6 +1241,50 @@
       margin-left: 4px;
     }
 
+    .month-income-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+
+    .month-income-left {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    .month-income-left .legend-label {
+      flex: 0 0 auto;
+    }
+
+    .month-income-tags {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .month-income-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-1);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
     .modal-overlay {
       display: none;
       position: fixed;
@@ -1969,18 +2018,18 @@
               oninput="onIngresoAutoTagInput()">
           </div>
           <div>
+            <label class="field-label" for="ingreso-monto">Monto</label>
+            <input type="number" id="ingreso-monto" class="ingreso-field" placeholder="0.00" min="0" step="0.01"
+              oninput="updateIngresoMontoPreview()">
+            <div id="preview-ingreso-extra" class="money-conv-preview"></div>
+          </div>
+          <div>
             <label class="field-label" for="ingreso-moneda">Moneda</label>
             <select id="ingreso-moneda" class="ingreso-field" onchange="onIngresoMonedaChange()">
               <option value="BRL">🇧🇷 R$ Reales</option>
               <option value="ARS">🇦🇷 $ Pesos</option>
               <option value="USD">🇺🇸 U$D Dólares</option>
             </select>
-          </div>
-          <div>
-            <label class="field-label" for="ingreso-monto">Monto</label>
-            <input type="number" id="ingreso-monto" class="ingreso-field" placeholder="0.00" min="0" step="0.01"
-              oninput="updateIngresoMontoPreview()">
-            <div id="preview-ingreso-extra" class="money-conv-preview"></div>
           </div>
           <div>
             <label class="field-label" for="ingreso-fecha">Fecha</label>
@@ -2281,7 +2330,7 @@
     const INGRESO_TAG_ICONS = {
       'Compu': '💻',
       'Garçon': '🥂',
-      'Extras': '✨'
+      'Extras': '💪'
     };
 
     function stripAccentsLower(str) {
@@ -2731,7 +2780,7 @@
       if (i.moneda === 'ARS') mb = `<span class="badge badge-moneda-ars">🇦🇷 ARS</span>`;
       else if (i.moneda === 'USD') mb = `<span class="badge badge-moneda-usd">🇺🇸 USD</span>`;
       const tag = normalizeIngresoEtiqueta(i.etiqueta, i);
-      const tagB = `<span class="badge badge-cat">${INGRESO_TAG_ICONS[tag] || '✨'} ${escapeHtml(tag)}</span>`;
+      const tagB = `<span class="badge badge-cat">${INGRESO_TAG_ICONS[tag] || '💪'} ${escapeHtml(tag)}</span>`;
       return `<div class="ingreso-row">
     <div>
       <span class="ingreso-desc">${escapeHtml(i.desc)}</span>${mb}${tagB}
@@ -3185,21 +3234,47 @@
         if (expenses.length === 0) continue;
         const monthKey = monthKeyFromDate(datesArr[i]);
         if (!monthKey) continue;
-        const sum = expenses.reduce((s, e) => s + toBRL(e.monto, e.moneda), 0);
-        totals.set(monthKey, (totals.get(monthKey) || 0) + sum);
+        let entry = totals.get(monthKey);
+        if (!entry) {
+          entry = { totalBRL: 0, byCat: {} };
+          totals.set(monthKey, entry);
+        }
+        for (const e of expenses) {
+          const amt = toBRL(e.monto, e.moneda);
+          entry.totalBRL += amt;
+          if (amt > 0) {
+            const cat = normalizeCat(e.cat);
+            entry.byCat[cat] = (entry.byCat[cat] || 0) + amt;
+          }
+        }
       }
       const keys = [...totals.keys()].sort((a, b) => a.localeCompare(b));
-      return keys.map(key => ({
-        key,
-        label: monthLabelFromKey(key, keys),
-        totalBRL: totals.get(key)
-      }));
+      return keys.map(key => {
+        const entry = totals.get(key);
+        const topCats = Object.entries(entry.byCat)
+          .filter(([, total]) => total > 0)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 3)
+          .map(([cat, totalBRL]) => ({ cat, totalBRL }));
+        return {
+          key,
+          label: monthLabelFromKey(key, keys),
+          totalBRL: entry.totalBRL,
+          topCats
+        };
+      });
     }
 
     function monthExpenseRowHtml(row) {
-      return `<div class="legend-item">
-    <span class="legend-label">${escapeHtml(row.label)}</span>
-    <span class="legend-val tabular">${sym()} ${cv(row.totalBRL)}</span>
+      const tagsHtml = (row.topCats || []).map(item =>
+        `<span class="month-income-tag" title="${escapeHtml(item.cat)}">${CAT_ICONS[item.cat] || '📦'} ${sym()} ${cv(item.totalBRL)}</span>`
+      ).join('');
+      return `<div class="month-income-row">
+    <div class="month-income-left">
+      <span class="legend-label">${escapeHtml(row.label)}</span>
+      ${tagsHtml ? `<span class="month-income-tags">${tagsHtml}</span>` : ''}
+    </div>
+    <span class="legend-val tabular" style="white-space:nowrap;">${sym()} ${cv(row.totalBRL)}</span>
   </div>`;
     }
 
@@ -3269,20 +3344,42 @@
         const monthKey = monthKeyFromDate(ing.fecha);
         if (!monthKey) continue;
         const montoBRL = toBRL(monto, ing.moneda || 'BRL');
-        totals.set(monthKey, (totals.get(monthKey) || 0) + montoBRL);
+        const tag = normalizeIngresoEtiqueta(ing.etiqueta, ing);
+        let entry = totals.get(monthKey);
+        if (!entry) {
+          entry = { totalBRL: 0, byTag: {} };
+          totals.set(monthKey, entry);
+        }
+        entry.totalBRL += montoBRL;
+        entry.byTag[tag] = (entry.byTag[tag] || 0) + montoBRL;
       }
       const keys = [...totals.keys()].sort((a, b) => a.localeCompare(b));
-      return keys.map(key => ({
-        key,
-        label: monthLabelFromKey(key, keys),
-        totalBRL: totals.get(key)
-      }));
+      return keys.map(key => {
+        const entry = totals.get(key);
+        const topTags = Object.entries(entry.byTag)
+          .filter(([, total]) => total > 0)
+          .sort((a, b) => b[1] - a[1])
+          .map(([tag, totalBRL]) => ({ tag, totalBRL }));
+        return {
+          key,
+          label: monthLabelFromKey(key, keys),
+          totalBRL: entry.totalBRL,
+          byTag: entry.byTag,
+          topTags
+        };
+      });
     }
 
     function monthIncomeRowHtml(row) {
-      return `<div class="legend-item">
-    <span class="legend-label">${escapeHtml(row.label)}</span>
-    <span class="legend-val tabular" style="color:var(--success);">+ ${sym()} ${cv(row.totalBRL)}</span>
+      const tagsHtml = (row.topTags || []).map(item =>
+        `<span class="month-income-tag" title="${escapeHtml(item.tag)}">${INGRESO_TAG_ICONS[item.tag] || '💪'} ${sym()} ${cv(item.totalBRL)}</span>`
+      ).join('');
+      return `<div class="month-income-row">
+    <div class="month-income-left">
+      <span class="legend-label">${escapeHtml(row.label)}</span>
+      ${tagsHtml ? `<span class="month-income-tags">${tagsHtml}</span>` : ''}
+    </div>
+    <span class="legend-val tabular" style="color:var(--success);white-space:nowrap;">+ ${sym()} ${cv(row.totalBRL)}</span>
   </div>`;
     }
 
@@ -3458,6 +3555,21 @@
       );
       console.assert(multiYear[0].label.includes('2025') && multiYear[1].label.includes('2026'), 'monthly: year suffix');
 
+      const top3 = buildMonthlyExpenseRows(
+        [[
+          { monto: 50, moneda: 'BRL', cat: 'Comida' },
+          { monto: 200, moneda: 'BRL', cat: 'Hospedaje' },
+          { monto: 120, moneda: 'BRL', cat: 'Transporte' },
+          { monto: 30, moneda: 'BRL', cat: 'Otros' },
+          { monto: 100, moneda: 'BRL', cat: 'Comida' } // Comida = 150
+        ]],
+        ['2026-06-10']
+      );
+      console.assert(top3[0].topCats.length === 3, 'monthly: top 3 cats');
+      console.assert(top3[0].topCats[0].cat === 'Hospedaje' && top3[0].topCats[0].totalBRL === 200, 'monthly: #1 Hospedaje');
+      console.assert(top3[0].topCats[1].cat === 'Comida' && top3[0].topCats[1].totalBRL === 150, 'monthly: #2 Comida');
+      console.assert(top3[0].topCats[2].cat === 'Transporte' && top3[0].topCats[2].totalBRL === 120, 'monthly: #3 Transporte');
+
       console.log('[selftest] monthly expenses OK');
     }
 
@@ -3469,16 +3581,21 @@
         tcUSD_BRL = 5;       // 1 USD = 5 BRL
 
         const rows = buildMonthlyIncomeRows([
-          { monto: 100, moneda: 'BRL', fecha: '2026-03-10' },
-          { monto: 2000, moneda: 'ARS', fecha: '2026-03-22' }, // 10 BRL
-          { monto: 20, moneda: 'USD', fecha: '2026-04-05' },   // 100 BRL
-          { monto: 50, moneda: 'BRL', fecha: '' },             // sin fecha -> omitido
-          { monto: 0, moneda: 'BRL', fecha: '2026-05-01' }     // monto 0 -> omitido
+          { desc: 'Turno garçon', monto: 100, moneda: 'BRL', fecha: '2026-03-10' },
+          { desc: 'Pago', monto: 2000, moneda: 'ARS', fecha: '2026-03-22' }, // 10 BRL -> Compu
+          { desc: 'Venta', monto: 20, moneda: 'USD', fecha: '2026-04-05' },  // 100 BRL -> Extras
+          { desc: 'Sin fecha', monto: 50, moneda: 'BRL', fecha: '' },        // omitido
+          { desc: 'Cero', monto: 0, moneda: 'BRL', fecha: '2026-05-01' }     // omitido
         ]);
         console.assert(rows.length === 2, 'monthly incomes: two months');
         console.assert(rows[0].label === 'Marzo' && rows[1].label === 'Abril', 'monthly incomes: labels');
         console.assert(Math.abs(rows[0].totalBRL - 110) < 0.001, 'monthly incomes: march total with ARS');
+        console.assert(Math.abs((rows[0].byTag['Garçon'] || 0) - 100) < 0.001, 'monthly incomes: march Garçon');
+        console.assert(Math.abs((rows[0].byTag['Compu'] || 0) - 10) < 0.001, 'monthly incomes: march Compu');
+        console.assert(!rows[0].byTag['Extras'], 'monthly incomes: march has no Extras');
+        console.assert(rows[0].topTags[0].tag === 'Garçon' && rows[0].topTags[1].tag === 'Compu', 'monthly incomes: sorted desc');
         console.assert(Math.abs(rows[1].totalBRL - 100) < 0.001, 'monthly incomes: april total with USD');
+        console.assert(Math.abs((rows[1].byTag['Extras'] || 0) - 100) < 0.001, 'monthly incomes: april Extras');
 
         const multiYear = buildMonthlyIncomeRows([
           { monto: 10, moneda: 'BRL', fecha: '2025-12-15' },
